@@ -7,8 +7,7 @@
 # •	We could look at whether certain needs are more commonly associated with changes in provision at particular year groups. I think the SEN needs extract links to Pupil on Roll through 'pupilonrolltableid'.
 # •	We would need to ensure we are look at the 'sentyperank' to use the primary need (1) not the secondary need (2).
 
-# Need reference date and school.csv 
-# Previous year's CSVs are zipped with a different file name, would we like to ask users to rename the zip files, or drop in the necessary files from one folder?
+# school.csv 
 
 
 
@@ -56,58 +55,6 @@ def determine_school_year(row):
 
 
 def enrich_pupils_df(df):
-
-    # df = df[[
-    #         "upn",
-    #         "formerupn",
-    #         "surname",
-    #         "forename",
-    #         "middlenames",
-    #         "formersurname",
-    #         "dob",
-    #         "entrydate",
-    #         "leavingdate",
-    #         "parttime",
-    #         "termlysessionspossible",
-    #         "moveonrollflag",
-    #         "uniquelearnernumber",
-    #         "sex",
-    #         "ethnicity",
-    #         "language",
-    #         "boarder",
-    #         "Academy or LA_x",
-    #         "Original Table_x",
-    #         "roll_id",
-    #         "preferredsurname",
-    #         "schoollunchtaken",
-    #         "senunitindicator",
-    #         "resourcedprovisionindicator",
-    #         "missingaddress",
-    #         "hoursatsetting",
-    #         "fundedhours",
-    #         "extendedhours",
-    #         "expandedhours",
-    #         "eligibilitycode",
-    #         "dafindicator",
-    #         "duplicatenotfunded",
-    #         "moveoffrollflag",
-    #         "topupfunding",
-    #         "unitcontacttime",
-    #         "yssa",
-    #         "enrolstatus",
-    #         "classtype",
-    #         "ncyearactual",
-    #         "senprovision",
-    #         "servicechild",
-    #         "youngcarer",
-    #         "plaa",
-    #         "eyppr",
-    #         "eyppbf",
-    #         "senneedstableid",
-    #         "senneedsorderseqcolumn",
-    #         "sentyperank",
-    #         "sentype",
-    #     ]].copy()
                 
     df["dob"] = df['dob'].str.split(" ").str[0]
     df['dob_dt'] = pd.to_datetime(df["dob"], format="%Y-%b-%d")
@@ -118,7 +65,7 @@ def enrich_pupils_df(df):
     df['age on entry date'] = (df["entrydate_dt"] - df["dob_dt"])/pd.Timedelta(days=365.25)
     df['age on entry date'] = df['age on entry date'].astype("int")
 
-    #df['school year on entry date'] = df.apply(determine_school_year, axis=1)
+    df['ncyearactual'] = df['ncyearactual'].astype("str")
 
     return df
 
@@ -136,25 +83,22 @@ input_files = st.file_uploader(
 )
 
 if input_files:
-    # # if len(input_files) != 2:
-    # #     st.write("Pleased upload maintained and academy schools zip files here")
-    # if:
-    #     la_dfs = False
-    #     ac_dfs = False
+    # Emptry dicts to store academy and LA files
+    ac_dfs = {}
+    la_dfs = {}
+
+    # Read in all input files using zipfile and add to relevant dictionary
     for file in input_files:
         zip_file = zipfile.ZipFile(file)
+        temp_dict = {
+            text_file.filename: pd.read_csv(zip_file.open(text_file.filename))
+            for text_file in zip_file.infolist()
+            if text_file.filename.endswith(".csv")
+            }
         if "AC" in file.name:
-            ac_dfs = {
-                text_file.filename: pd.read_csv(zip_file.open(text_file.filename))
-                for text_file in zip_file.infolist()
-                if text_file.filename.endswith(".csv")
-            }
+            ac_dfs.update(temp_dict)
         if "LA" in file.name:
-            la_dfs = {
-                text_file.filename: pd.read_csv(zip_file.open(text_file.filename))
-                for text_file in zip_file.infolist()
-                if text_file.filename.endswith(".csv")
-            }
+            la_dfs.update(temp_dict)
         elif ("LA" not in file.name) & ("AC" not in file.name):
             st.write(
                 "File detected without LA or AC in file name, please check file names and re-upload"
@@ -171,31 +115,39 @@ if input_files:
     else:
         del input_files
 
+        # Empty objects to store data
         dfs = {}
-        for item in ['approvisiondetailoffroll', 'approvisiondetailonroll', 'pupilnolongeronroll', 'pupilonroll', 'senneeds']:
+        for item in ['approvisiondetailoffroll', 'approvisiondetailonroll', 'pupilnolongeronroll', 'pupilonroll', 'senneeds', 'approvisiondetail', 'pupils']:
             dfs[item] = pd.DataFrame() 
 
-        for df_dict in [ac_dfs, la_dfs]:
+        for df_dict, institution_type in [(ac_dfs, "Academy"), (la_dfs, "LA")]:
             for k, df in df_dict.items():
                 table_name = k.split("_")[-1][:-4]
                 if any(elem in table_name for elem in ['approvisiondetailoffroll', 'approvisiondetailonroll', 'pupilnolongeronroll', 'pupilonroll', 'senneeds']):
 
                     year = k.split("-")[-1][:4]
 
-                    df = df.rename(columns={'pupilonrolltableid': 'roll_id', 'pupilnolongeronrolltableid': 'newName2'})
+                    df = df.rename(columns={'pupilonrolltableid': 'roll_id', 'pupilnolongeronrolltableid': 'roll_id'})
 
-                    df["Academy or LA"] = "Academy"
+                    df["Academy or LA"] = institution_type
                     df["Original Table"] = table_name
                     df["Year"] = year
                     dfs[table_name] = pd.concat([dfs[table_name], df])
 
-        dfs['approvisiondetail'] = pd.concat([dfs['approvisiondetailoffroll'], dfs['approvisiondetailonroll']])
-        dfs['pupils'] = pd.concat([dfs['pupilnolongeronroll'], dfs['pupilonroll']])
+                    # Make multi year tables
+                    if any(elem in table_name for elem in ['approvisiondetailoffroll', 'approvisiondetailonroll',]):
+                        dfs['approvisiondetail'] = pd.concat([dfs['approvisiondetail'], df])
+                    elif any(elem in table_name for elem in ['pupilnolongeronroll', 'pupilonroll',]):
+                        dfs['pupils'] = pd.concat([dfs['pupils'], df])
+                    elif 'senneeds' in table_name:
+                        dfs['senneeds'] = pd.concat([dfs['senneeds'], df])
 
-        enriched_pupils_df = dfs['pupils'].merge(dfs['approvisiondetail'], how='left', on=['roll_id', 'Year'])
-        enriched_pupils_df = enriched_pupils_df.merge(dfs['senneeds'], how='left', on=['roll_id', 'Year'])
+        enriched_pupils_df = dfs['pupils'].merge(dfs['approvisiondetail'], how='left', on=['roll_id', 'Year'], suffixes=["", "_apd"])
+        enriched_pupils_df = enriched_pupils_df.merge(dfs['senneeds'], how='left', on=['roll_id', 'Year'], suffixes=["", "_sn"])
 
         enriched_pupils_df = enrich_pupils_df(enriched_pupils_df)
+
+
 
         by_year_provision = df_counts = (
                 enriched_pupils_df.groupby(['ncyearactual', 'senprovisionentry'])
@@ -256,17 +208,37 @@ if input_files:
                     )
 
             return bar_number, bar_percent
+
+        def make_data_tables(df, col1, col2,):
+           
+            df_counts = (
+                    df.groupby([col1, col2, "Year"])
+                    .size()
+                    .to_frame("Number of children")
+                    .reset_index()
+                )
+
+            final_df = pd.DataFrame()
+            for year in df_counts["Year"].unique():
+                sub_df = df_counts[df_counts["Year"] == year]
+                sub_df['Percentage of children per year'] = (sub_df["Number of children"] / sub_df["Number of children"].sum())*100
+
+                final_df = pd.concat([final_df, sub_df])
+
+            return final_df
+
+        provision_by_year = make_data_tables(enriched_pupils_df, 'ncyearactual', 'senprovision')
         
         by_year_provision_number, by_year_provision_percentage = make_bar(enriched_pupils_df, 
                                         x_column='ncyearactual', 
-                                        colour_column='senprovisionentry', 
+                                        colour_column='senprovision', 
                                         title="SEN provision by school year", 
                                         x_label="School Year")
 
-        
+        st.table(provision_by_year)
         col1, col2 = st.columns(2)
 
-        st.table(enriched_pupils_df.head())
+        
 
         with col1:
             st.plotly_chart(by_year_provision_number, use_container_width=True, theme=None)
