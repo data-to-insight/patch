@@ -8,6 +8,8 @@
 # •	We would need to ensure we are look at the 'sentyperank' to use the primary need (1) not the secondary need (2).
 
 # school.csv 
+# need to merge in schoolcensus.csv
+# How do we trace children's journeys year on year
 
 
 
@@ -35,6 +37,47 @@ import plotly.graph_objects as go
 st.set_page_config(layout="wide")
 
 
+def read_lookups():
+    """Reads lookups for the URN
+
+    Input data will need to be updated as URNs change
+
+    We need to use open_url from pyodide so we can open https urls.
+    """
+    urn_url = open_url(
+        "https://raw.githubusercontent.com/data-to-insight/patch/refs/heads/main/apps/015_SEN2_app/urn_ukprn_lookups.csv"
+    )
+
+    urn_ukprn_lookups = pd.read_csv(urn_url)
+
+    # Turn the dfs into dictionaries for easier mapping rather than merging in the
+    # relevant function
+    urn_lookup = dict(
+        zip(
+            urn_ukprn_lookups["URN"].astype("float"),
+            urn_ukprn_lookups["TypeOfEstablishment (name)"],
+        )
+    )
+
+    return urn_lookup
+
+
+def year_as_ints(ncyear):
+    if ncyear == "R":
+            return 0
+    if ncyear == "N2":
+            return -1
+    if ncyear == "N1":
+            return -2
+    if ncyear == "E2":
+            return -3
+    if ncyear == "E1":
+            return -4
+    elif (pd.isna(ncyear)) | (ncyear == "nan"):
+         return pd.NA
+    else:
+            return int(ncyear)
+
 def determine_school_year_entry(entry):
     if entry.month >= 9:
         entry_year = entry.year
@@ -53,7 +96,7 @@ def determine_school_year(row):
 
     return school_year 
 
-
+@st.cache_data
 def enrich_pupils_df(df):
                 
     df["dob"] = df['dob'].str.split(" ").str[0]
@@ -66,6 +109,12 @@ def enrich_pupils_df(df):
     df['age on entry date'] = df['age on entry date'].astype("int")
 
     df['ncyearactual'] = df['ncyearactual'].astype("str")
+
+    df["ncyear_int"] = df["ncyearactual"].apply(year_as_ints)
+
+    urn_lookups = read_lookups()
+
+    # df['TypeOfEstablishment'] = df.map(urn_lookups)
 
     return df
 
@@ -208,6 +257,51 @@ if input_files:
                     )
 
             return bar_number, bar_percent
+
+        def find_transition_next(row):
+                if row["upn"] == row["upn_next"]:
+                    return row['senprovision_next']  
+                else:
+                    return "No next transition"
+
+        def find_transition_prev(row):
+                if row["upn"] == row["upn_prev"]:
+                    return row['senprovision_prev']  
+                else:
+                    return "No previous transition"
+
+        def make_transition_tables(df):
+            # Use an apply to find the child's next year of schooling and find what the provision was that year
+            # Sort by ncyearactual, then for each row find the row that is ncyearactual+1 (how does this work for reception etc)
+
+            transition_table = df[df["ncyear_int"].notna()][["upn", "ncyear_int", 'senprovision', 'Year']].copy()
+
+            transition_table["ncyear_int"] = transition_table["ncyear_int"].astype("int")
+            transition_table.sort_values(["upn", "ncyear_int"], inplace=True)
+            transition_table.reset_index(inplace=True, drop=True)
+
+            trans_shifted_next = transition_table.shift(-1)
+            trans_shifted_prev = transition_table.shift(1)
+
+            transition_table = transition_table.merge(trans_shifted_next, how="left", left_index=True, right_index=True, suffixes=["", "_next"])
+            transition_table = transition_table.merge(trans_shifted_prev, how="left", left_index=True, right_index=True, suffixes=["", "_prev"])
+
+            transition_table = transition_table[~(transition_table["Year"] == transition_table["Year_next"])
+                                                & ~(transition_table["Year"] == transition_table["Year_prev"])]
+
+            transition_table["senprovision_next"] = transition_table.apply(find_transition_next, axis=1)
+            transition_table["senprovision_prev"] = transition_table.apply(find_transition_prev, axis=1)
+
+            transition_table = transition_table[["upn", 'Year', "ncyear_int", 'senprovision', "senprovision_next", "senprovision_prev"]]
+
+            transition_table["transition"] = transition_table.apply(lambda x: f'{x["senprovision"]} -> {x["senprovision_next"]}', axis=1)
+
+            st.table(transition_table.head(20))
+
+
+            return transition_table
+
+        transitions = make_transition_tables(enriched_pupils_df)
 
         def make_data_tables(df, col1, col2,):
            
