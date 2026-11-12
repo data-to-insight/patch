@@ -7,10 +7,9 @@
 # •	We could look at whether certain needs are more commonly associated with changes in provision at particular year groups. I think the SEN needs extract links to Pupil on Roll through 'pupilonrolltableid'.
 # •	We would need to ensure we are look at the 'sentyperank' to use the primary need (1) not the secondary need (2).
 
-# school.csv 
+# school.csv
 # need to merge in schoolcensus.csv
 # How do we trace children's journeys year on year
-
 
 
 import pandas as pd
@@ -32,7 +31,6 @@ from pyodide.http import open_url
 import plotly.express as px
 from plotly.subplots import make_subplots
 import plotly.graph_objects as go
-
 
 st.set_page_config(layout="wide")
 
@@ -64,19 +62,20 @@ def read_lookups():
 
 def year_as_ints(ncyear):
     if ncyear == "R":
-            return 0
+        return 0
     if ncyear == "N2":
-            return -1
+        return -1
     if ncyear == "N1":
-            return -2
+        return -2
     if ncyear == "E2":
-            return -3
+        return -3
     if ncyear == "E1":
-            return -4
+        return -4
     elif (pd.isna(ncyear)) | (ncyear == "nan"):
-         return pd.NA
+        return pd.NA
     else:
-            return int(ncyear)
+        return int(ncyear)
+
 
 def determine_school_year_entry(entry):
     if entry.month >= 9:
@@ -88,71 +87,111 @@ def determine_school_year_entry(entry):
 
     return entry_date
 
+
 def determine_school_year(row):
-    start_date_school_year_start_of_entry = determine_school_year_entry(row["entrydate_dt"])
-    age_at_school_year_start_of_entry = (start_date_school_year_start_of_entry - row["dob_dt"])/pd.Timedelta(days=365.25)
+    start_date_school_year_start_of_entry = determine_school_year_entry(
+        row["entrydate_dt"]
+    )
+    age_at_school_year_start_of_entry = (
+        start_date_school_year_start_of_entry - row["dob_dt"]
+    ) / pd.Timedelta(days=365.25)
 
     school_year = int(age_at_school_year_start_of_entry - 4)
 
-    return school_year 
+    return school_year
+
 
 @st.cache_data
 def enrich_pupils_df(df):
-                
-    df["dob"] = df['dob'].str.split(" ").str[0]
-    df['dob_dt'] = pd.to_datetime(df["dob"], format="%Y-%b-%d")
 
-    df["entrydate"] = df['entrydate'].str.split(" ").str[0]
-    df['entrydate_dt'] = pd.to_datetime(df["entrydate"], format="%Y-%b-%d")
+    df["dob"] = df["dob"].str.split(" ").str[0]
+    df["dob_dt"] = pd.to_datetime(df["dob"], format="%Y-%b-%d")
 
-    df['age on entry date'] = (df["entrydate_dt"] - df["dob_dt"])/pd.Timedelta(days=365.25)
-    df['age on entry date'] = df['age on entry date'].astype("int")
+    df["entrydate"] = df["entrydate"].str.split(" ").str[0]
+    df["entrydate_dt"] = pd.to_datetime(df["entrydate"], format="%Y-%b-%d")
 
-    df['ncyearactual'] = df['ncyearactual'].astype("str")
+    df["age on entry date"] = (df["entrydate_dt"] - df["dob_dt"]) / pd.Timedelta(
+        days=365.25
+    )
+    df["age on entry date"] = df["age on entry date"].astype("int")
+
+    df["ncyearactual"] = df["ncyearactual"].astype("str")
 
     df["ncyear_int"] = df["ncyearactual"].apply(year_as_ints)
 
     urn_lookups = read_lookups()
 
-    df = df.merge(urn_lookups[["URN", "TypeOfEstablishment (name)"]], how="left", left_on="urn", right_on="URN")
+    df = df.merge(
+        urn_lookups[["URN", "TypeOfEstablishment (name)"]],
+        how="left",
+        left_on="urn",
+        right_on="URN",
+    )
 
     return df
 
-def make_data_tables(df, col1, col2,):
-    
+
+def make_data_tables(
+    df,
+    col1,
+    col2,
+):
+
     df_counts = (
-            df.groupby([col1, col2, "Year"])
-            .size()
-            .to_frame("Number of children")
-            .reset_index()
-        )
+        df.groupby([col1, col2, "Year"])
+        .size()
+        .to_frame("Number of children")
+        .reset_index()
+    )
 
     final_df = pd.DataFrame()
     for year in df_counts["Year"].unique():
         sub_df = df_counts[df_counts["Year"] == year]
-        sub_df['Percentage of children per year'] = (sub_df["Number of children"] / sub_df["Number of children"].sum())*100
+        sub_df["Percentage of children per year"] = (
+            sub_df["Number of children"] / sub_df["Number of children"].sum()
+        ) * 100
 
         final_df = pd.concat([final_df, sub_df])
 
-    return final_df
+    melted_df = final_df.melt(id_vars=col1, var_name="Measure", value_name="Value")
+    output_df = final_df.merge(
+        melted_df[["Measure", "Value"]], how="left", right_index=True, left_index=True
+    )
+    output_df = output_df[
+        [
+            "Year",
+            "ncyear_int",
+            "Measure",
+            "Value",
+            "Number of children",
+            "Percentage of children per year",
+        ]
+    ]
+
+    return output_df
+
 
 def find_transition_next(row):
-        if row["upn"] == row["upn_next"]:
-            return row['senprovision_next']  
-        else:
-            return "No next transition"
+    if row["upn"] == row["upn_next"]:
+        return row["senprovision_next"]
+    else:
+        return "No next transition"
+
 
 def find_transition_prev(row):
-        if row["upn"] == row["upn_prev"]:
-            return row['senprovision_prev']  
-        else:
-            return "No previous transition"
+    if row["upn"] == row["upn_prev"]:
+        return row["senprovision_prev"]
+    else:
+        return "No previous transition"
+
 
 def make_transition_tables(df):
     # Use an apply to find the child's next year of schooling and find what the provision was that year
     # Sort by ncyearactual, then for each row find the row that is ncyearactual+1 (how does this work for reception etc)
 
-    transition_table = df[df["ncyear_int"].notna()][["upn", "ncyear_int", 'senprovision', 'Year']].copy()
+    transition_table = df[df["ncyear_int"].notna()][
+        ["upn", "ncyear_int", "senprovision", "Year"]
+    ].copy()
 
     transition_table["ncyear_int"] = transition_table["ncyear_int"].astype("int")
     transition_table.sort_values(["upn", "ncyear_int"], inplace=True)
@@ -161,20 +200,50 @@ def make_transition_tables(df):
     trans_shifted_next = transition_table.shift(-1)
     trans_shifted_prev = transition_table.shift(1)
 
-    transition_table = transition_table.merge(trans_shifted_next, how="left", left_index=True, right_index=True, suffixes=["", "_next"])
-    transition_table = transition_table.merge(trans_shifted_prev, how="left", left_index=True, right_index=True, suffixes=["", "_prev"])
+    transition_table = transition_table.merge(
+        trans_shifted_next,
+        how="left",
+        left_index=True,
+        right_index=True,
+        suffixes=["", "_next"],
+    )
+    transition_table = transition_table.merge(
+        trans_shifted_prev,
+        how="left",
+        left_index=True,
+        right_index=True,
+        suffixes=["", "_prev"],
+    )
 
-    transition_table = transition_table[~(transition_table["Year"] == transition_table["Year_next"])
-                                        & ~(transition_table["Year"] == transition_table["Year_prev"])]
+    transition_table = transition_table[
+        ~(transition_table["Year"] == transition_table["Year_next"])
+        & ~(transition_table["Year"] == transition_table["Year_prev"])
+    ]
 
-    transition_table["senprovision_next"] = transition_table.apply(find_transition_next, axis=1)
-    transition_table["senprovision_prev"] = transition_table.apply(find_transition_prev, axis=1)
+    transition_table["senprovision_next"] = transition_table.apply(
+        find_transition_next, axis=1
+    )
+    transition_table["senprovision_prev"] = transition_table.apply(
+        find_transition_prev, axis=1
+    )
 
-    transition_table = transition_table[["upn", 'Year', "ncyear_int", 'senprovision', "senprovision_next", "senprovision_prev"]]
+    transition_table = transition_table[
+        [
+            "upn",
+            "Year",
+            "ncyear_int",
+            "senprovision",
+            "senprovision_next",
+            "senprovision_prev",
+        ]
+    ]
 
-    transition_table["transition"] = transition_table.apply(lambda x: f'{x["senprovision"]} -> {x["senprovision_next"]}', axis=1)
+    transition_table["transition"] = transition_table.apply(
+        lambda x: f'{x["senprovision"]} -> {x["senprovision_next"]}', axis=1
+    )
 
     return transition_table
+
 
 # def make_bar(df, x_column, colour_column, title, x_label):
 
@@ -189,8 +258,8 @@ def make_transition_tables(df):
 #     df_sum = df_counts.groupby(x_column).sum()
 #     df_sum['Percentage of children'] = ((df_sum["Number of children"] / df_sum["Number of children"].sum())*100).round(1)
 
-#     bar_number = px.bar(df_counts, 
-#                     x=x_column, 
+#     bar_number = px.bar(df_counts,
+#                     x=x_column,
 #                     y="Number of children",
 #                     color=colour_column,
 #                     title=f'{title} - Count',
@@ -208,8 +277,8 @@ def make_transition_tables(df):
 #                 )
 #             )
 
-#     bar_percent = px.bar(df_counts, 
-#                     x=x_column, 
+#     bar_percent = px.bar(df_counts,
+#                     x=x_column,
 #                     y="Percentage of children",
 #                     color=colour_column,
 #                     title=f'{title} - Percent',
@@ -248,23 +317,24 @@ input_files_AC = st.file_uploader(
 if st.button("Start processing"):
     st.write("Processing begun, this may take some time")
 
-
     # Read in all input files using zipfile and add to relevant dictionary
-    if (input_files_LA[0].name[-4:] == ".zip") | (input_files_AC[0].name[-4:] == ".zip"):
+    if (input_files_LA[0].name[-4:] == ".zip") | (
+        input_files_AC[0].name[-4:] == ".zip"
+    ):
         st.write("ZIP files detected, please upload CSVs")
         st.stop()
-    if (input_files_LA[0].name[-4:] == ".csv"):
+    if input_files_LA[0].name[-4:] == ".csv":
         la_dfs = {}
         st.write("LA CSVs detected, proceeding with processing")
-    if (input_files_AC[0].name[-4:] == ".csv"):
+    if input_files_AC[0].name[-4:] == ".csv":
         ac_dfs = {}
         st.write("AC CSVs detected, proceeding with processing")
 
     for file in input_files_LA:
-         la_dfs[file.name[:-4]] = pd.read_csv(file)
+        la_dfs[file.name[:-4]] = pd.read_csv(file)
     st.write("LA maintained files read")
     for file in input_files_AC:
-         la_dfs[file.name[:-4]] = pd.read_csv(file)
+        la_dfs[file.name[:-4]] = pd.read_csv(file)
     st.write("AC maintained files read")
     if (ac_dfs == False) & (la_dfs == False):
         st.write(
@@ -277,106 +347,178 @@ if st.button("Start processing"):
 
     del input_files_LA
     del input_files_AC
-        
 
+    # if input_files:
+    #     # Emptry dicts to store academy and LA files
+    #     ac_dfs = {}
+    #     la_dfs = {}
+    #     st.write("line 138")
+    #     # Read in all input files using zipfile and add to relevant dictionary
+    #     if input_files[0].name[-4:] == ".zip":
+    #         for file in input_files:
+    #             zip_file = zipfile.ZipFile(file)
+    #             temp_dict = {
+    #                 text_file.filename: pd.read_csv(zip_file.open(text_file.filename))
+    #                 for text_file in zip_file.infolist()
+    #                 if text_file.filename.endswith(".csv")
+    #                 }
+    #             if "AC" in file.name:
+    #                 ac_dfs.update(temp_dict)
+    #             if "LA" in file.name:
+    #                 la_dfs.update(temp_dict)
+    #             elif ("LA" not in file.name) & ("AC" not in file.name):
+    #                 st.write(
+    #                     "File detected without LA or AC in file name, please check file names and re-upload"
+    #                 )
 
-# if input_files:
-#     # Emptry dicts to store academy and LA files
-#     ac_dfs = {}
-#     la_dfs = {}
-#     st.write("line 138")
-#     # Read in all input files using zipfile and add to relevant dictionary
-#     if input_files[0].name[-4:] == ".zip":
-#         for file in input_files:
-#             zip_file = zipfile.ZipFile(file)
-#             temp_dict = {
-#                 text_file.filename: pd.read_csv(zip_file.open(text_file.filename))
-#                 for text_file in zip_file.infolist()
-#                 if text_file.filename.endswith(".csv")
-#                 }
-#             if "AC" in file.name:
-#                 ac_dfs.update(temp_dict)
-#             if "LA" in file.name:
-#                 la_dfs.update(temp_dict)
-#             elif ("LA" not in file.name) & ("AC" not in file.name):
-#                 st.write(
-#                     "File detected without LA or AC in file name, please check file names and re-upload"
-#                 )
+    #     if (ac_dfs == False) & (la_dfs == False):
+    #         st.write(
+    #             "LA and AC zip files not both detected in upload, please check uploads and try again"
+    #         )
+    #         if ac_dfs == False:
+    #             st.write("AC file not detected in upload")
+    #         if la_dfs == False:
+    #             st.write("LA file not detected in upload")
+    #     else:
+    #         del input_files
 
-#     if (ac_dfs == False) & (la_dfs == False):
-#         st.write(
-#             "LA and AC zip files not both detected in upload, please check uploads and try again"
-#         )
-#         if ac_dfs == False:
-#             st.write("AC file not detected in upload")
-#         if la_dfs == False:
-#             st.write("LA file not detected in upload")
-#     else:
-#         del input_files
-
-        
     # Empty objects to store data
     dfs = {}
-    for item in ['approvisiondetailoffroll', 'approvisiondetailonroll', 'pupilnolongeronroll', 'pupilonroll', 'senneeds', 'approvisiondetail', 'pupils', 'schoolcensus', "schoolcensus_multiyear"]:
-        dfs[item] = pd.DataFrame() 
+    for item in [
+        "approvisiondetailoffroll",
+        "approvisiondetailonroll",
+        "pupilnolongeronroll",
+        "pupilonroll",
+        "senneeds",
+        "approvisiondetail",
+        "pupils",
+        "schoolcensus",
+        "schoolcensus_multiyear",
+    ]:
+        dfs[item] = pd.DataFrame()
     for df_dict, institution_type in [(ac_dfs, "Academy"), (la_dfs, "LA")]:
         for k, df in df_dict.items():
             table_name = k.split("_")[-1]
             year = k.split("-")[-1][:4]
-            st.write(f"Processing {table_name} for {year}")
-            if any(elem in table_name for elem in ['approvisiondetailoffroll', 'approvisiondetailonroll', 'pupilnolongeronroll', 'pupilonroll', 'senneeds', "schoolcensus"]):
+            # st.write(f"Processing {table_name} for {year}")
+            if any(
+                elem in table_name
+                for elem in [
+                    "approvisiondetailoffroll",
+                    "approvisiondetailonroll",
+                    "pupilnolongeronroll",
+                    "pupilonroll",
+                    "senneeds",
+                    "schoolcensus",
+                ]
+            ):
 
-                df = df.rename(columns={'pupilonrolltableid': 'roll_id', 'pupilnolongeronrolltableid': 'roll_id'})
+                df = df.rename(
+                    columns={
+                        "pupilonrolltableid": "roll_id",
+                        "pupilnolongeronrolltableid": "roll_id",
+                    }
+                )
 
                 df["Academy or LA"] = institution_type
                 df["Original Table"] = table_name
                 df["Year"] = year
-                
+
                 dfs[table_name] = pd.concat([dfs[table_name], df])
 
-                
-
                 # Make multi year tables
-                if any(elem in table_name for elem in ['approvisiondetailoffroll', 'approvisiondetailonroll',]):
-                    dfs['approvisiondetail'] = pd.concat([dfs['approvisiondetail'], df])
-                elif any(elem in table_name for elem in ['pupilnolongeronroll', 'pupilonroll',]):
-                    dfs['pupils'] = pd.concat([dfs['pupils'], df])
-                elif 'senneeds' in table_name:
-                    dfs['senneeds'] = pd.concat([dfs['senneeds'], df])
+                if any(
+                    elem in table_name
+                    for elem in [
+                        "approvisiondetailoffroll",
+                        "approvisiondetailonroll",
+                    ]
+                ):
+                    dfs["approvisiondetail"] = pd.concat([dfs["approvisiondetail"], df])
+                elif any(
+                    elem in table_name
+                    for elem in [
+                        "pupilnolongeronroll",
+                        "pupilonroll",
+                    ]
+                ):
+                    dfs["pupils"] = pd.concat([dfs["pupils"], df])
+                elif "senneeds" in table_name:
+                    dfs["senneeds"] = pd.concat([dfs["senneeds"], df])
                 elif "schoolcensus" in table_name:
-                        dfs["schoolcensus_multiyear"] = pd.concat([dfs['schoolcensus_multiyear'], df])
+                    dfs["schoolcensus_multiyear"] = pd.concat(
+                        [dfs["schoolcensus_multiyear"], df]
+                    )
 
-    enriched_pupils_df = dfs['pupils'].merge(dfs['approvisiondetail'], how='left', on=['roll_id', 'Year'], suffixes=["", "_apd"])
-    enriched_pupils_df = enriched_pupils_df.merge(dfs['senneeds'], how='left', on=['roll_id', 'Year'], suffixes=["", "_sn"])
-    enriched_pupils_df = enriched_pupils_df.merge(dfs['schoolcensus_multiyear'], how='left', on=['sourceid', 'Year'], suffixes=["", "_sn"])
-
+    enriched_pupils_df = dfs["pupils"].merge(
+        dfs["approvisiondetail"],
+        how="left",
+        on=["roll_id", "Year"],
+        suffixes=["", "_apd"],
+    )
+    enriched_pupils_df = enriched_pupils_df.merge(
+        dfs["senneeds"], how="left", on=["roll_id", "Year"], suffixes=["", "_sn"]
+    )
+    enriched_pupils_df = enriched_pupils_df.merge(
+        dfs["schoolcensus_multiyear"],
+        how="left",
+        on=["sourceid", "Year"],
+        suffixes=["", "_sn"],
+    )
 
     del dfs
     enriched_pupils_df = enrich_pupils_df(enriched_pupils_df)
 
-
+    # Final calculations
     transitions = make_transition_tables(enriched_pupils_df)
-    provision_by_ncyear = make_data_tables(enriched_pupils_df, 'ncyearactual', 'senprovision')
+
+    def find_first_last_last_appearance(df):
+        """Find first year a child appears, find final year a child appears
+        Sort by child and date - for duplicates in child one keep first, one keep last
+        rename year column first/last appearance
+        for each child merge it back to original table"""
+        df.sort_values(["upn", "Year"], inplace=True, ascending=True)
+
+        first_appearance = df.drop_duplicates("upn", keep="first")
+        last_appearance = df.drop_duplicates("upn", keep="last")
+
+        first_appearance.rename(columns={"Year": "First appearance"}, inplace=True)
+        last_appearance.rename(columns={"Year": "Last appearance"}, inplace=True)
+
+        df = df.merge(
+            first_appearance[["upn", "First appearance"]], how="left", on="upn"
+        )
+        df = df.merge(last_appearance[["upn", "Last appearance"]], how="left", on="upn")
+
+        df = df.drop_duplicates("upn", keep="first")
+        df_first = make_data_tables(df, "ncyear_int", "First appearance")
+        df_last = make_data_tables(df, "ncyear_int", "Last appearance")
+
+        output_df = pd.concat([df_first, df_last])
+
+        return output_df
+
+    first_last_appearances_df = find_first_last_last_appearance(enriched_pupils_df)
+
+    # Make data tables
     transitions_by_ncyear = make_data_tables(transitions, "ncyear_int", "transition")
+    provision_by_ncyear = make_data_tables(
+        enriched_pupils_df, "ncyear_int", "senprovision"
+    )
+    first_last_appearances_df = find_first_last_last_appearance(enriched_pupils_df)
 
-    st.table(transitions_by_ncyear)
     st.write("Finished processing")
-    
-    # by_year_provision_number, by_year_provision_percentage = make_bar(enriched_pupils_df, 
-    #                                 x_column='ncyearactual', 
-    #                                 colour_column='senprovision', 
-    #                                 title="SEN provision by school year", 
-    #                                 x_label="School Year")
-    
-    # col1, col2 = st.columns(2)
 
+    # by_year_provision_number, by_year_provision_percentage = make_bar(enriched_pupils_df,
+    #                                 x_column='ncyearactual',
+    #                                 colour_column='senprovision',
+    #                                 title="SEN provision by school year",
+    #                                 x_label="School Year")
+
+    # col1, col2 = st.columns(2)
 
     # with col1:
     #     st.plotly_chart(by_year_provision_number, use_container_width=True, theme=None)
-    
+
     # with col2:
     #     st.plotly_chart(by_year_provision_percentage, use_container_width=True, theme=None)
-
-    
-
-        
