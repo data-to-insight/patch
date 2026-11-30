@@ -7,11 +7,19 @@
 # DONE
 # Provision by year
 # Transitions by year
-# FIrst/last apppearance in data
+# FIrst/last apppearance in data - can be used to determine when children no longer appear in data
+# adds school types via schoolcensus.csv
+# add entry/exit year in enriched pupils df
 
-# school.csv
-# need to merge in schoolcensus.csv
-# How do we trace children's journeys year on year
+# Measures done:
+# Transitions by year and school year
+# Need by year and school year
+# Entries and exits from the data by year
+
+# TODO
+#Total children per year column
+# fix incorrect calculations
+# duplicate provision_by_ncyear_transfer to be from rather than current in val 2 col
 
 
 import pandas as pd
@@ -103,44 +111,99 @@ def determine_school_year(row):
     return school_year
 
 
-@st.cache_data
-def enrich_pupils_df(df):
+def find_first_last_last_appearance(df):
+    """Find first year a child appears, find final year a child appears
+    Sort by child and date - for duplicates in child one keep first, one keep last
+    rename year column first/last appearance
+    for each child merge it back to original table"""
+    df.sort_values(["upn", "Year"], inplace=True, ascending=True)
 
-    df["dob"] = df["dob"].str.split(" ").str[0]
-    df["dob_dt"] = pd.to_datetime(df["dob"], format="%Y-%b-%d")
+    first_appearance = df.drop_duplicates("upn", keep="first")
+    last_appearance = df.drop_duplicates("upn", keep="last")
 
-    df["entrydate"] = df["entrydate"].str.split(" ").str[0]
-    df["entrydate_dt"] = pd.to_datetime(df["entrydate"], format="%Y-%b-%d")
-
-    df["age on entry date"] = (df["entrydate_dt"] - df["dob_dt"]) / pd.Timedelta(
-        days=365.25
-    )
-    df["age on entry date"] = df["age on entry date"].astype("int")
-
-    df["ncyearactual"] = df["ncyearactual"].astype("str")
-
-    df["ncyear_int"] = df["ncyearactual"].apply(year_as_ints)
-
-    urn_lookups = read_lookups()
+    first_appearance.rename(columns={"Year": "First appearance"}, inplace=True)
+    last_appearance.rename(columns={"Year": "Last appearance"}, inplace=True)
 
     df = df.merge(
-        urn_lookups[["URN", "TypeOfEstablishment (name)"]],
-        how="left",
-        left_on="urn",
-        right_on="URN",
+        first_appearance[["upn", "First appearance"]], how="left", on="upn"
     )
+    df = df.merge(last_appearance[["upn", "Last appearance"]], how="left", on="upn")
 
     return df
 
+def calculate_first_last_appearances(df):
+    df = df.drop_duplicates("upn", keep="first")
+
+    df_first = (
+        df.groupby("First appearance")
+        .size()
+        .to_frame("Number of children")
+        .reset_index()
+    )
+    df_first["Percentage of children per year"] = (
+        df_first["Number of children"] / df_first["Number of children"].sum()
+    ) * 100
+    df_first[["Year", "ncyear_int"]] = "N/A", "N/A"
+    melted_first = df_first.melt(
+        id_vars=[
+            "Year",
+            "ncyear_int",
+            "Number of children",
+            "Percentage of children per year",
+        ],
+        var_name="Measure 1",
+        value_name="Value 1",
+    )
+
+    df_last = (
+        df.groupby("Last appearance")
+        .size()
+        .to_frame("Number of children")
+        .reset_index()
+    )
+    df_last["Percentage of children per year"] = (
+        df_last["Number of children"] / df_last["Number of children"].sum()
+    ) * 100
+    df_last[["Year", "ncyear_int"]] = "N/A", "N/A"
+    melted_last = df_last.melt(
+        id_vars=[
+            "Year",
+            "ncyear_int",
+            "Number of children",
+            "Percentage of children per year",
+        ],
+        var_name="Measure 1",
+        value_name="Value 1",
+    )
+
+    output_df = pd.concat([melted_first, melted_last])
+    output_df = output_df[
+        [
+            "Year",
+            "ncyear_int",
+            "Measure 1",
+            "Value 1",
+            "Number of children",
+            "Percentage of children per year",
+        ]
+    ]
+
+    # output_df = final_df.merge(
+    #     final_df[["Measure", "Value"]], how="left", right_index=True, left_index=True
+    # )
+    # df_first = make_data_tables(df, "ncyear_int", "First appearance")
+    # df_last = make_data_tables(df, "ncyear_int", "Last appearance")
+
+    return output_df
 
 def make_data_tables(
     df,
-    col1,
-    col2,
+    cols_list,
 ):
 
+    cols_list.append("Year")
     df_counts = (
-        df.groupby([col1, col2, "Year"])
+        df.groupby(cols_list)
         .size()
         .to_frame("Number of children")
         .reset_index()
@@ -155,22 +218,84 @@ def make_data_tables(
 
         final_df = pd.concat([final_df, sub_df])
 
-    melted_df = final_df.melt(id_vars=col1, var_name="Measure", value_name="Value")
-    output_df = final_df.merge(
-        melted_df[["Measure", "Value"]], how="left", right_index=True, left_index=True
-    )
-    output_df = output_df[
-        [
-            "Year",
-            "ncyear_int",
-            "Measure",
-            "Value",
-            "Number of children",
-            "Percentage of children per year",
+    if len(cols_list) == 3:
+        melted_df = final_df.melt(id_vars=cols_list[0], var_name="Measure 1", value_name="Value 1")
+        output_df = final_df.merge(
+            melted_df[["Measure 1", "Value 1"]], how="left", right_index=True, left_index=True
+        )
+        output_df["Measure 2"], output_df["Value 2"] = "N/A", "N/A"
+        output_df = output_df[
+            [
+                "Year",
+                "ncyear_int",
+                "Measure 1",
+                "Value 1",
+                "Measure 2",
+                "Value 2",
+                "Number of children",
+                "Percentage of children per year",
+            ]
         ]
-    ]
+    elif len(cols_list) == 4: 
+        # st.table(final_df)
+        melted_df_1  = final_df[["ncyear_int", "transition", "Year", "Number of children", "Percentage of children per year"]].melt(id_vars=cols_list[0], var_name=["Measure 1"], value_name="Value 1")
+        melted_df_2  = final_df[["ncyear_int", "senprovision", "Year", "Number of children", "Percentage of children per year"]].melt(id_vars=cols_list[0], var_name=["Measure 2"], value_name="Value 2")
+        melted_df = melted_df_1.merge(melted_df_2, how="left", left_index=True, right_index=True)
+        output_df = final_df.merge(
+            melted_df[["Measure 1", "Measure 2", "Value 1", "Value 2"]], how="left", right_index=True, left_index=True
+        )
+        output_df = output_df[
+            [
+                "Year",
+                "ncyear_int",
+                "Measure 1",
+                "Measure 2",
+                "Value 1",
+                "Value 2",
+                "Number of children",
+                "Percentage of children per year",
+            ]
+        ]
 
     return output_df
+# def make_data_tables(
+#     df,
+#     col1,
+#     col2,
+# ):
+
+#     df_counts = (
+#         df.groupby([col1, col2, "Year"])
+#         .size()
+#         .to_frame("Number of children")
+#         .reset_index()
+#     )
+
+#     final_df = pd.DataFrame()
+#     for year in df_counts["Year"].unique():
+#         sub_df = df_counts[df_counts["Year"] == year]
+#         sub_df["Percentage of children per year"] = (
+#             sub_df["Number of children"] / sub_df["Number of children"].sum()
+#         ) * 100
+
+#         final_df = pd.concat([final_df, sub_df])
+
+#     melted_df = final_df.melt(id_vars=col1, var_name="Measure", value_name="Value")
+#     output_df = final_df.merge(
+#         melted_df[["Measure", "Value"]], how="left", right_index=True, left_index=True
+#     )
+#     output_df = output_df[
+#         [
+#             "Year",
+#             "ncyear_int",
+#             "Measure",
+#             "Value",
+#             "Number of children",
+#             "Percentage of children per year",
+#         ]
+#     ]
+
+#     return output_df
 
 
 def find_transition_next(row):
@@ -189,7 +314,7 @@ def find_transition_prev(row):
 
 def make_transition_tables(df):
     # Use an apply to find the child's next year of schooling and find what the provision was that year
-    # Sort by ncyearactual, then for each row find the row that is ncyearactual+1 (how does this work for reception etc)
+    # Sort by ncyearactual, then for each row find the row that is ncyearactual+1/-1 (how does this work for reception etc)
 
     transition_table = df[df["ncyear_int"].notna()][
         ["upn", "ncyear_int", "senprovision", "Year"]
@@ -244,8 +369,41 @@ def make_transition_tables(df):
         lambda x: f'{x["senprovision"]} -> {x["senprovision_next"]}', axis=1
     )
 
-    return transition_table
+    df = df.merge(transition_table, how="left", on=["upn", "Year", "ncyear_int", "senprovision"])
 
+    return df
+
+# @st.cache_data
+def enrich_pupils_df(df):
+
+    df = find_first_last_last_appearance(df)
+    df["dob"] = df["dob"].str.split(" ").str[0]
+    df["dob_dt"] = pd.to_datetime(df["dob"], format="%Y-%b-%d")
+
+    df["entrydate"] = df["entrydate"].str.split(" ").str[0]
+    df["entrydate_dt"] = pd.to_datetime(df["entrydate"], format="%Y-%b-%d")
+
+    df["age on entry date"] = (df["entrydate_dt"] - df["dob_dt"]) / pd.Timedelta(
+        days=365.25
+    )
+    df["age on entry date"] = df["age on entry date"].astype("int")
+
+    df["ncyearactual"] = df["ncyearactual"].astype("str")
+
+    df["ncyear_int"] = df["ncyearactual"].apply(year_as_ints)
+
+    df = make_transition_tables(df)
+
+    urn_lookups = read_lookups()
+
+    df = df.merge(
+        urn_lookups[["URN", "TypeOfEstablishment (name)"]],
+        how="left",
+        left_on="urn",
+        right_on="URN",
+    )
+
+    return df
 
 # def make_bar(df, x_column, colour_column, title, x_label):
 
@@ -470,117 +628,39 @@ if st.button("Start processing"):
 
     del dfs
     enriched_pupils_df = enrich_pupils_df(enriched_pupils_df)
+    st.table(enriched_pupils_df[enriched_pupils_df["senprovision"] != "N"].head())
 
     # Final calculations
-    transitions = make_transition_tables(enriched_pupils_df)
-
-    def find_first_last_last_appearance(df):
-        """Find first year a child appears, find final year a child appears
-        Sort by child and date - for duplicates in child one keep first, one keep last
-        rename year column first/last appearance
-        for each child merge it back to original table"""
-        df.sort_values(["upn", "Year"], inplace=True, ascending=True)
-
-        first_appearance = df.drop_duplicates("upn", keep="first")
-        last_appearance = df.drop_duplicates("upn", keep="last")
-
-        first_appearance.rename(columns={"Year": "First appearance"}, inplace=True)
-        last_appearance.rename(columns={"Year": "Last appearance"}, inplace=True)
-
-        df = df.merge(
-            first_appearance[["upn", "First appearance"]], how="left", on="upn"
-        )
-        df = df.merge(last_appearance[["upn", "Last appearance"]], how="left", on="upn")
-
-        df = df.drop_duplicates("upn", keep="first")
-
-        df_first = (
-            df.groupby("First appearance")
-            .size()
-            .to_frame("Number of children")
-            .reset_index()
-        )
-        df_first["Percentage of children per year"] = (
-            df_first["Number of children"] / df_first["Number of children"].sum()
-        ) * 100
-        df_first[["Year", "ncyear_int"]] = "N/A", "N/A"
-        melted_first = df_first.melt(
-            id_vars=[
-                "Year",
-                "ncyear_int",
-                "Number of children",
-                "Percentage of children per year",
-            ],
-            var_name="Measure",
-            value_name="Value",
-        )
-
-        df_last = (
-            df.groupby("Last appearance")
-            .size()
-            .to_frame("Number of children")
-            .reset_index()
-        )
-        df_last["Percentage of children per year"] = (
-            df_last["Number of children"] / df_last["Number of children"].sum()
-        ) * 100
-        df_last[["Year", "ncyear_int"]] = "N/A", "N/A"
-        melted_last = df_last.melt(
-            id_vars=[
-                "Year",
-                "ncyear_int",
-                "Number of children",
-                "Percentage of children per year",
-            ],
-            var_name="Measure",
-            value_name="Value",
-        )
-
-        output_df = pd.concat([melted_first, melted_last])
-        output_df = output_df[
-            [
-                "Year",
-                "ncyear_int",
-                "Measure",
-                "Value",
-                "Number of children",
-                "Percentage of children per year",
-            ]
-        ]
-
-        # output_df = final_df.merge(
-        #     final_df[["Measure", "Value"]], how="left", right_index=True, left_index=True
-        # )
-        # df_first = make_data_tables(df, "ncyear_int", "First appearance")
-        # df_last = make_data_tables(df, "ncyear_int", "Last appearance")
-
-        return output_df
-
-    first_last_appearances_df = find_first_last_last_appearance(enriched_pupils_df)
+    def transition_by_need(df):
+        pass 
 
     # Make data tables
-    transitions_by_ncyear = make_data_tables(transitions, "ncyear_int", "transition")
-    provision_by_ncyear = make_data_tables(
-        enriched_pupils_df, "ncyear_int", "senprovision"
-    )
-    first_last_appearances_df = find_first_last_last_appearance(enriched_pupils_df)
+    transitions_by_ncyear = make_data_tables(enriched_pupils_df, ["ncyear_int", "transition"])
+    
+    # provision_by_ncyear = make_data_tables(
+    #     enriched_pupils_df, ["ncyear_int", "senprovision"]
+    # )
+    # provision_by_ncyear_transfer = make_data_tables(
+    #         enriched_pupils_df, ["ncyear_int", "transition", "senprovision"]
+    #     )
 
-    output_csv = pd.concat(
-        [transitions_by_ncyear, provision_by_ncyear, first_last_appearances_df]
-    )
-    st.table(output_csv)
+    # first_last_appearances_df = calculate_first_last_appearances(enriched_pupils_df)
+
+
+    # output_csv = pd.concat(
+    #     [transitions_by_ncyear, provision_by_ncyear, first_last_appearances_df, provision_by_ncyear_transfer]
+    # )
+
+    # st.table(enriched_pupils_df[enriched_pupils_df['transition'].notna()].head())
+    # st.table(provision_by_ncyear_transfer.head(20))
+    # st.table(output_csv)
     st.write("Finished processing")
 
-    # by_year_provision_number, by_year_provision_percentage = make_bar(enriched_pupils_df,
-    #                                 x_column='ncyearactual',
-    #                                 colour_column='senprovision',
-    #                                 title="SEN provision by school year",
-    #                                 x_label="School Year")
+    with st.expander("Download output:"):
+        st.download_button(
+            "Download output excel here",
+            output_csv.to_csv(index=False),
+            file_name="SEN2 tool output.csv",
+        )
 
-    # col1, col2 = st.columns(2)
-
-    # with col1:
-    #     st.plotly_chart(by_year_provision_number, use_container_width=True, theme=None)
-
-    # with col2:
-    #     st.plotly_chart(by_year_provision_percentage, use_container_width=True, theme=None)
+   
