@@ -2,3 +2,5 @@ plotly==5.0.0
 pyarrow
 openpyxl
 matplotlib
+xlrd
+xlsxwriter

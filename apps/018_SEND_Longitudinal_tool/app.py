@@ -30,6 +30,9 @@ import zipfile
 
 import streamlit as st
 
+
+from io import BytesIO
+
 import xml.etree.ElementTree as ET
 import time
 
@@ -237,8 +240,11 @@ def make_data_tables(
             ]
         ]
     elif len(cols_list) == 4: 
-        # st.table(final_df)
-        melted_df_1  = final_df[["ncyear_int", "transition", "Year", "Number of children", "Percentage of children per year"]].melt(id_vars=cols_list[0], var_name=["Measure 1"], value_name="Value 1")
+        # st.table(final_df.head())
+        if "transition (this to next)" in final_df.columns:
+            melted_df_1  = final_df[["ncyear_int", "transition (this to next)", "Year", "Number of children", "Percentage of children per year"]].melt(id_vars=cols_list[0], var_name=["Measure 1"], value_name="Value 1")
+        elif "transition (last to this)" in final_df.columns:
+            melted_df_1  = final_df[["ncyear_int", "transition (last to this)", "Year", "Number of children", "Percentage of children per year"]].melt(id_vars=cols_list[0], var_name=["Measure 1"], value_name="Value 1")
         melted_df_2  = final_df[["ncyear_int", "senprovision", "Year", "Number of children", "Percentage of children per year"]].melt(id_vars=cols_list[0], var_name=["Measure 2"], value_name="Value 2")
         melted_df = melted_df_1.merge(melted_df_2, how="left", left_index=True, right_index=True)
         output_df = final_df.merge(
@@ -316,12 +322,15 @@ def make_transition_tables(df):
     # Use an apply to find the child's next year of schooling and find what the provision was that year
     # Sort by ncyearactual, then for each row find the row that is ncyearactual+1/-1 (how does this work for reception etc)
 
-    transition_table = df[df["ncyear_int"].notna()][
-        ["upn", "ncyear_int", "senprovision", "Year"]
-    ].copy()
+    # transition_table = df[df["ncyear_int"].notna()][
+    #     ["upn", "ncyear_int", "senprovision", "Year"]
+    # ].copy()
+    transition_table = df
 
-    transition_table["ncyear_int"] = transition_table["ncyear_int"].astype("int")
-    transition_table.sort_values(["upn", "ncyear_int"], inplace=True)
+    transition_table["senprovision"].fillna("No provision", inplace=True)
+    transition_table["senprovision"] = transition_table["senprovision"].apply(lambda x: "No provision" if x == "nan" else x)
+    transition_table.sort_values(["upn", "Year"], inplace=True)
+    transition_table.drop_duplicates(["upn", "Year"], inplace=True, keep="first")
     transition_table.reset_index(inplace=True, drop=True)
 
     trans_shifted_next = transition_table.shift(-1)
@@ -358,24 +367,29 @@ def make_transition_tables(df):
         [
             "upn",
             "Year",
-            "ncyear_int",
+            # "ncyear_int",
             "senprovision",
             "senprovision_next",
             "senprovision_prev",
         ]
     ]
 
-    transition_table["transition"] = transition_table.apply(
+    transition_table["transition (this to next)"] = transition_table.apply(
         lambda x: f'{x["senprovision"]} -> {x["senprovision_next"]}', axis=1
     )
 
-    df = df.merge(transition_table, how="left", on=["upn", "Year", "ncyear_int", "senprovision"])
+    transition_table["transition (last to this)"] = transition_table.apply(
+        lambda x: f'{x["senprovision_prev"]} -> {x["senprovision"]}', axis=1
+    )
+
+    df = df.merge(transition_table, how="left", on=["upn", "Year", "senprovision"])
 
     return df
 
 # @st.cache_data
 def enrich_pupils_df(df):
-
+    df = df.loc[:,~df.columns.str.startswith('_sn')]
+    df = df.loc[:,~df.columns.str.startswith('_apd')]
     df = find_first_last_last_appearance(df)
     df["dob"] = df["dob"].str.split(" ").str[0]
     df["dob_dt"] = pd.to_datetime(df["dob"], format="%Y-%b-%d")
@@ -494,7 +508,7 @@ if st.button("Start processing"):
         la_dfs[file.name[:-4]] = pd.read_csv(file)
     st.write("LA maintained files read")
     for file in input_files_AC:
-        la_dfs[file.name[:-4]] = pd.read_csv(file)
+        ac_dfs[file.name[:-4]] = pd.read_csv(file)
     st.write("AC maintained files read")
     if (ac_dfs == False) & (la_dfs == False):
         st.write(
@@ -557,10 +571,11 @@ if st.button("Start processing"):
     ]:
         dfs[item] = pd.DataFrame()
     for df_dict, institution_type in [(ac_dfs, "Academy"), (la_dfs, "LA")]:
+        st.write(f"Processing {institution_type}")
         for k, df in df_dict.items():
             table_name = k.split("_")[-1]
             year = k.split("-")[-1][:4]
-            # st.write(f"Processing {table_name} for {year}")
+            st.write(f"Processing {table_name} for {year}")
             if any(
                 elem in table_name
                 for elem in [
@@ -626,29 +641,39 @@ if st.button("Start processing"):
         suffixes=["", "_sn"],
     )
 
-    del dfs
-    enriched_pupils_df = enrich_pupils_df(enriched_pupils_df)
-    st.table(enriched_pupils_df[enriched_pupils_df["senprovision"] != "N"].head())
-
-    # Final calculations
-    def transition_by_need(df):
-        pass 
+    # del dfs
+    enriched_pupils_df = make_transition_tables(enriched_pupils_df)
+    # enriched_pupils_df = enrich_pupils_df(enriched_pupils_df)
+    # st.table(enriched_pupils_df[enriched_pupils_df["senprovision_prev"] != "N"][[
+    #             "upn",
+    #             "Year",
+    #             "ncyear_int",
+    #             "senprovision",
+    #             "senprovision_next",
+    #             "senprovision_prev",
+    #             "transition (last to this)", 
+    #             "transition (this to next)"
+    #         ]].head(20))
 
     # Make data tables
-    transitions_by_ncyear = make_data_tables(enriched_pupils_df, ["ncyear_int", "transition"])
+    # transitions_by_ncyear_to = make_data_tables(enriched_pupils_df, ["ncyear_int", "transition (this to next)"])
+    # transitions_by_ncyear_from = make_data_tables(enriched_pupils_df, ["ncyear_int", "transition (last to this)"])
     
     # provision_by_ncyear = make_data_tables(
     #     enriched_pupils_df, ["ncyear_int", "senprovision"]
     # )
-    # provision_by_ncyear_transfer = make_data_tables(
-    #         enriched_pupils_df, ["ncyear_int", "transition", "senprovision"]
+    # provision_by_ncyear_transfer_to = make_data_tables(
+    #         enriched_pupils_df, ["ncyear_int", "transition (this to next)", "senprovision"]
+    #     )
+    # provision_by_ncyear_transfer_from = make_data_tables(
+    #         enriched_pupils_df, ["ncyear_int", "transition (last to this)", "senprovision"]
     #     )
 
     # first_last_appearances_df = calculate_first_last_appearances(enriched_pupils_df)
 
 
     # output_csv = pd.concat(
-    #     [transitions_by_ncyear, provision_by_ncyear, first_last_appearances_df, provision_by_ncyear_transfer]
+    #     [transitions_by_ncyear_to, transitions_by_ncyear_from, provision_by_ncyear, first_last_appearances_df, provision_by_ncyear_transfer_to, provision_by_ncyear_transfer_from]
     # )
 
     # st.table(enriched_pupils_df[enriched_pupils_df['transition'].notna()].head())
@@ -657,10 +682,34 @@ if st.button("Start processing"):
     st.write("Finished processing")
 
     with st.expander("Download output:"):
+    #     st.download_button(
+    #         "Download output excel here",
+    #         output_csv.to_csv(index=False),
+    #         file_name="SEN2 tool output.csv",
+    #     )
+
         st.download_button(
-            "Download output excel here",
-            output_csv.to_csv(index=False),
-            file_name="SEN2 tool output.csv",
+            "Download enriched data here (all children all years)",
+            enriched_pupils_df.to_csv(index=False),
+            file_name="Enruched data tables.csv",
         )
 
+        # def to_excel(dfs):
+        #     output = BytesIO()
+        #     writer = pd.ExcelWriter(output, engine="xlsxwriter")
+        #     for name, frame in dfs.items():
+        #         frame.to_excel(writer, sheet_name=name, index=False)
+        #     workbook = writer.book
+        #     writer.save()
+        #     processed_data = output.getvalue()
+        #     return processed_data
+
+        # output = to_excel(dfs)
+
+        # st.download_button(
+        #     "Please wait for processing to finish.",
+        #     output,
+        #     file_name="Annex A pre-processing output.xlsx",
+        #     disabled=False,
+        # )
    
