@@ -47,6 +47,74 @@ import plotly.graph_objects as go
 
 st.set_page_config(layout="wide")
 
+# enriched_cols_to_keep = [
+#     upn	
+#     formerupn	
+#     surname	
+#     forename	
+#     middlenames	
+#     formersurname	
+#     dob	
+#     entrydate	
+#     leavingdate	
+#     parttime	
+#     termlysessionspossible	
+#     moveonrollflag	
+#     uniquelearnernumber	
+#     sex	ethnicity	
+#     language	
+#     boarder	
+#     Academy or LA	
+#     Original 
+#     Table	
+#     year	
+#     preferredsurname	
+#     schoollunchtaken	
+#     senunitindicator	
+#     resourcedprovisionindicator	
+#     missingaddress	
+#     hoursatsetting	
+#     fundedhours	
+#     extendedhours	
+#     expandedhours	
+#     eligibilitycode	
+#     dafindicator	
+#     duplicatenotfunded	
+#     moveoffrollflag	
+#     topupfunding	
+#     unitcontacttime	
+#     yssa	
+#     enrolstatus	
+#     classtype	
+#     ncyearactual	
+#     senprovision	
+#     servicechild	
+#     youngcarer	
+#     plaa	
+#     eyppr	
+#     eyppbf
+#     prevurn	
+#     apreason	
+#     senprovisionentry
+#     sentyperank	
+#     sentype	
+#     term	
+#     collection	
+#     name	
+#     referencedate	
+#     sourcelevel	
+#     estab
+#     First appearance	
+#     Last appearance	
+#     age on entry date	
+#     ncyear_int	
+#     URN	
+#     TypeOfEstablishment (name)	
+#     senprovision_next	
+#     senprovision_prev	
+#     transition (this to next)	
+#     transition (last to this)
+# ]
 
 def read_lookups():
     """Reads lookups for the URN
@@ -530,9 +598,12 @@ if st.button("Start processing"):
 
 
     enriched_pupils_df = enrich_pupils_df(enriched_pupils_df)
+
     transition_tables = make_transition_tables(enriched_pupils_df)
 
     enriched_pupils_df = enriched_pupils_df.merge(transition_tables, how="left", on=["upn", "year"], suffixes=["", "_del"])
+
+    # enriched_pupils_df = enriched_pupils_df[enriched_cols_to_keep]
 
     # Make data tables
     transitions_by_ncyear_to = make_data_tables(enriched_pupils_df, ["ncyear_int", "transition (this to next)"])
@@ -552,11 +623,12 @@ if st.button("Start processing"):
     first_last_appearances_df = calculate_first_last_appearances(enriched_pupils_df)
 
 
+    enriched_pupils_df_out = enriched_pupils_df.drop_duplicates(["upn", "year"], keep="first")
     output_csv = pd.concat(
         [transitions_by_ncyear_to, transitions_by_ncyear_from, provision_by_ncyear, first_last_appearances_df, provision_by_ncyear_transfer_to, provision_by_ncyear_transfer_from]
     )
 
-
+    enriched_pupils_df.drop_duplicates(['upn', 'year', 'ncyear_int'])
     st.write("Finished processing")
     with st.expander("Download output:"):
         st.download_button(
@@ -573,7 +645,7 @@ if st.button("Start processing"):
 
         st.download_button(
             "Download enriched data here (all children all years)",
-            enriched_pupils_df.to_csv(index=False),
+            enriched_pupils_df_out.to_csv(index=False),
             file_name="Enrched data tables.csv",
         )
 
